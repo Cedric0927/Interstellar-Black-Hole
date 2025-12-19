@@ -1,0 +1,948 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>粒子手势游戏 - 星际黑洞</title>
+    <!-- MediaPipe CDN 配置 - 国内优化方案 -->
+    <script>
+        // CDN 配置 - 优先级排序
+        const CDN_CONFIG = {
+            primary: {
+                camera_utils: 'https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3/camera_utils.js',
+                control_utils: 'https://cdn.jsdelivr.net/npm/@mediapipe/control_utils@0.3/control_utils.js',
+                drawing_utils: 'https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.3/drawing_utils.js',
+                hands: 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js'
+            },
+            // 国内镜像 CDN
+            mirrors: [
+                // {
+                //     camera_utils: 'https://cdn.bootcdn.net/ajax/libs/@mediapipe/camera_utils/0.3/camera_utils.js',
+                //     control_utils: 'https://cdn.bootcdn.net/ajax/libs/@mediapipe/control_utils/0.3/control_utils.js',
+                //     drawing_utils: 'https://cdn.bootcdn.net/ajax/libs/@mediapipe/drawing_utils/0.3/drawing_utils.js',
+                //     hands: 'https://cdn.bootcdn.net/ajax/libs/@mediapipe/hands/0.4/hands.js'
+                // },
+                // {
+                //     camera_utils: 'https://cdn.staticfile.org/@mediapipe/camera_utils/0.3/camera_utils.js',
+                //     control_utils: 'https://cdn.staticfile.org/@mediapipe/control_utils/0.3/control_utils.js',
+                //     drawing_utils: 'https://cdn.staticfile.org/@mediapipe/drawing_utils/0.3/drawing_utils.js',
+                //     hands: 'https://cdn.staticfile.org/@mediapipe/hands/0.4/hands.js'
+                // }
+            ]
+        };
+
+        // 智能 CDN 加载器
+        class SmartCDNLoader {
+            constructor() {
+                this.loadedScripts = new Set();
+                this.loadPromises = {};
+            }
+
+            // 检测网络环境
+            async detectNetworkEnvironment() {
+                try {
+                    const testUrl = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/package.json';
+                    const controller = new AbortController();
+                    const timeoutId = setTimeout(() => controller.abort(), 3000);
+                    
+                    const response = await fetch(testUrl, { 
+                        method: 'HEAD',
+                        signal: controller.signal 
+                    });
+                    clearTimeout(timeoutId);
+                    
+                    return response.ok;
+                } catch (error) {
+                    return false;
+                }
+            }
+
+            // 加载单个脚本
+            async loadScript(src, name) {
+                if (this.loadedScripts.has(name)) {
+                    return Promise.resolve();
+                }
+
+                if (this.loadPromises[name]) {
+                    return this.loadPromises[name];
+                }
+
+                this.loadPromises[name] = new Promise((resolve, reject) => {
+                    const script = document.createElement('script');
+                    script.src = src;
+                    script.crossOrigin = 'anonymous';
+                    script.onload = () => {
+                        this.loadedScripts.add(name);
+                        resolve();
+                    };
+                    script.onerror = () => {
+                        reject(new Error(`Failed to load ${name} from ${src}`));
+                    };
+                    document.head.appendChild(script);
+                });
+
+                return this.loadPromises[name];
+            }
+
+            // 尝试多个 CDN 源
+            async loadWithFallback(scripts) {
+                const errors = [];
+                
+                // 首先尝试主 CDN
+                try {
+                    await this.loadScript(scripts.primary.camera_utils, 'camera_utils');
+                    await this.loadScript(scripts.primary.control_utils, 'control_utils');
+                    await this.loadScript(scripts.primary.drawing_utils, 'drawing_utils');
+                    await this.loadScript(scripts.primary.hands, 'hands');
+                    console.log('MediaPipe loaded from primary CDN');
+                    return;
+                } catch (error) {
+                    errors.push(`Primary CDN failed: ${error.message}`);
+                }
+
+                // 如果主 CDN 失败，尝试镜像 CDN
+                for (let i = 0; i < scripts.mirrors.length; i++) {
+                    try {
+                        const mirror = scripts.mirrors[i];
+                        await this.loadScript(mirror.camera_utils, 'camera_utils');
+                        await this.loadScript(mirror.control_utils, 'control_utils');
+                        await this.loadScript(mirror.drawing_utils, 'drawing_utils');
+                        await this.loadScript(mirror.hands, 'hands');
+                        console.log(`MediaPipe loaded from mirror CDN ${i + 1}`);
+                        return;
+                    } catch (error) {
+                        errors.push(`Mirror CDN ${i + 1} failed: ${error.message}`);
+                    }
+                }
+
+                // 所有 CDN 都失败
+                throw new Error(`All CDN sources failed: ${errors.join('; ')}`);
+            }
+
+            // 预加载并缓存
+            async preload() {
+                try {
+                    // 检测网络环境
+                    const canAccessJSDelivr = await this.detectNetworkEnvironment();
+                    
+                    if (canAccessJSDelivr) {
+                        // 如果能访问 jsdelivr，直接使用主 CDN
+                        await this.loadWithFallback({ primary: CDN_CONFIG.primary, mirrors: [] });
+                    } else {
+                        // 否则使用镜像 CDN
+                        await this.loadWithFallback({ primary: {}, mirrors: CDN_CONFIG.mirrors });
+                    }
+                } catch (error) {
+                    console.error('MediaPipe loading failed:', error);
+                    this.showErrorMessage('MediaPipe 加载失败，请检查网络连接');
+                    throw error;
+                }
+            }
+
+            // 显示错误信息
+            showErrorMessage(message) {
+                const loadingEl = document.getElementById('loading');
+                if (loadingEl) {
+                    loadingEl.innerHTML = `<span style="color: #ff416c;">${message}</span>`;
+                }
+            }
+        }
+
+        // 全局 CDN 加载器实例
+        window.smartCDNLoader = new SmartCDNLoader();
+    </script>
+
+    <!-- 使用智能加载器加载 MediaPipe -->
+    <script>
+        // 页面加载完成后开始预加载 MediaPipe
+        document.addEventListener('DOMContentLoaded', async function() {
+            try {
+                await window.smartCDNLoader.preload();
+                console.log('MediaPipe loaded successfully');
+            } catch (error) {
+                console.error('Failed to load MediaPipe:', error);
+            }
+        });
+    </script>
+
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #050510;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        canvas {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            transform: scaleX(-1); /* 镜像翻转 */
+            z-index: 1;
+        }
+
+        /* 摄像头小窗口样式 - 战术监视器 */
+        .camera-container {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 320px;
+            z-index: 15;
+            pointer-events: none; /* 让鼠标穿透 */
+        }
+        
+        .input_video {
+            display: block;
+            width: 100%;
+            height: auto;
+            transform: scaleX(-1); /* 镜像翻转 */
+            opacity: 0.3; /* 半透明，不干扰游戏 */
+            border: 1px solid rgba(0, 255, 204, 0.3);
+            border-radius: 8px;
+            transition: opacity 0.3s;
+        }
+
+        /* 鼠标悬停时变清晰，方便调试 */
+        .camera-container:hover .input_video {
+            opacity: 0.8;
+        }
+
+        .camera-label {
+            position: absolute;
+            top: -20px;
+            right: 0;
+            font-size: 0.8rem;
+            color: rgba(0, 255, 204, 0.5);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        /* UI 层 */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px;
+            box-sizing: border-box;
+            z-index: 10;
+        }
+
+        /* 顶部 HUD */
+        .hud-top {
+            display: flex;
+            justify-content: space-between;
+            font-size: 1.5rem;
+            text-shadow: 0 0 10px rgba(0,255,255,0.5);
+        }
+
+        .score-box { color: #ffd700; }
+        .health-box { color: #ff416c; }
+        
+        .status-message {
+            font-size: 1rem;
+            color: #aaa;
+            margin-top: 5px;
+            text-align: right;
+        }
+        
+        .status-lost {
+            color: #ff416c;
+            animation: blink 1s infinite;
+            font-weight: bold;
+        }
+
+        @keyframes blink { 50% { opacity: 0.5; } }
+
+        /* 游戏状态覆盖层 (开始/结束) */
+        #overlay-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 20;
+            backdrop-filter: blur(5px);
+            transition: opacity 0.5s;
+        }
+
+        #overlay-screen.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        h1 {
+            font-size: 4rem;
+            margin: 0;
+            background: linear-gradient(to right, #00f260, #0575e6);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            text-transform: uppercase;
+            letter-spacing: 5px;
+        }
+
+        .instructions {
+            margin: 30px 0;
+            text-align: center;
+            line-height: 1.8;
+            font-size: 1.2rem;
+            color: #ddd;
+            background: rgba(255,255,255,0.1);
+            padding: 20px;
+            border-radius: 15px;
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+
+        .key-point { color: #00ffcc; font-weight: bold; }
+        .danger-point { color: #ff416c; font-weight: bold; }
+
+        button {
+            background: linear-gradient(45deg, #FF512F, #DD2476);
+            border: none;
+            padding: 15px 40px;
+            color: white;
+            font-size: 1.5rem;
+            border-radius: 50px;
+            cursor: pointer;
+            pointer-events: auto; /* 允许点击 */
+            box-shadow: 0 0 20px rgba(221, 36, 118, 0.6);
+            transition: transform 0.2s;
+        }
+
+        button:hover { transform: scale(1.1); }
+
+        #loading {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #888;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 游戏画布 -->
+    <div id="canvas-container">
+        <canvas id="output_canvas"></canvas>
+    </div>
+
+    <!-- 摄像头监视器 (新增) -->
+    <div class="camera-container">
+        <div class="camera-label">LIVE FEED</div>
+        <video class="input_video"></video>
+    </div>
+
+    <!-- 游戏 UI HUD -->
+    <div id="ui-layer">
+        <div class="hud-top">
+            <div class="score-box">分数: <span id="score-display">0</span></div>
+            <div>
+                <div class="health-box" style="text-align: right;">生命值: <span id="health-display">100</span>%</div>
+                <div id="status-text" class="status-message">等待信号...</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 覆盖层 (开始/结束) -->
+    <div id="overlay-screen">
+        <h1 id="game-title">星际黑洞</h1>
+        <div class="instructions">
+            <p>✊ <span class="key-point">握拳 (黑洞)</span>：吸取金色星星 <span style="color:#ffd700">★</span> 加分</p>
+            <p>✋ <span class="danger-point">张手 (斥力盾)</span>：弹开红色病毒 <span style="color:#ff416c">▼</span> 保命</p>
+            <p>⚠️ 观察右下角小窗口，保持手在画面内</p>
+        </div>
+        <button id="start-btn" onclick="startGame()">开始游戏</button>
+        <div id="loading">正在初始化 AI 模型...</div>
+    </div>
+
+    <script>
+        // --- 游戏配置 ---
+        const CONFIG = {
+            friction: 0.95,
+            repulsionRadius: 250,
+            attractionRadius: 2000,
+            starSpawnRate: 60, // 帧数间隔
+            virusSpawnRate: 100,
+            maxSpeed: 12
+        };
+
+        // --- 变量初始化 ---
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const scoreEl = document.getElementById('score-display');
+        const healthEl = document.getElementById('health-display');
+        const statusEl = document.getElementById('status-text');
+        const overlay = document.getElementById('overlay-screen');
+        const titleEl = document.getElementById('game-title');
+        const startBtn = document.getElementById('start-btn');
+        const loadingText = document.getElementById('loading');
+        
+        let width, height;
+        let gameState = 'START'; // START, PLAYING, GAMEOVER
+        let score = 0;
+        let health = 100;
+        let frameCount = 0;
+        
+        let handPosition = { x: -1000, y: -1000 };
+        let currentGesture = 'NONE';
+        let isHandPresent = false;
+
+        // 实体容器
+        let stars = [];
+        let viruses = [];
+        let particles = []; // 背景装饰粒子
+
+        // --- 类定义 ---
+
+        // 背景装饰粒子
+        class Particle {
+            constructor() {
+                this.reset();
+            }
+            reset() {
+                this.x = Math.random() * width;
+                this.y = Math.random() * height;
+                this.vx = (Math.random() - 0.5) * 0.5;
+                this.vy = (Math.random() - 0.5) * 0.5;
+                this.size = Math.random() * 2;
+                this.alpha = Math.random() * 0.5 + 0.1;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                if(this.x < 0) this.x = width;
+                if(this.x > width) this.x = 0;
+                if(this.y < 0) this.y = height;
+                if(this.y > height) this.y = 0;
+            }
+            draw() {
+                canvasCtx.fillStyle = `rgba(100, 100, 255, ${this.alpha})`;
+                canvasCtx.beginPath();
+                canvasCtx.arc(this.x, this.y, this.size, 0, Math.PI*2);
+                canvasCtx.fill();
+            }
+        }
+
+        // 金色星星 (收集物)
+        class Star {
+            constructor() {
+                this.x = Math.random() * width;
+                this.y = Math.random() * height;
+                // 确保不生成在手附近
+                if (getDistance({x:this.x, y:this.y}, handPosition) < 300) {
+                    this.x = 0; this.y = 0; // 简单重置到角落
+                }
+                
+                this.vx = (Math.random() - 0.5) * 2;
+                this.vy = (Math.random() - 0.5) * 2;
+                this.size = 8;
+                this.color = '#ffd700';
+                this.markedForDeletion = false;
+            }
+
+            update() {
+                // 物理运动
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vx *= CONFIG.friction;
+                this.vy *= CONFIG.friction;
+
+                // 边界反弹
+                if(this.x < 0 || this.x > width) this.vx *= -1;
+                if(this.y < 0 || this.y > height) this.vy *= -1;
+
+                if (isHandPresent) {
+                    const dist = getDistance(this, handPosition);
+                    const angle = Math.atan2(handPosition.y - this.y, handPosition.x - this.x);
+
+                    // 只有握拳才吸星星
+                    if (currentGesture === 'FIST') {
+                        const force = 1.5;
+                        this.vx += Math.cos(angle) * force;
+                        this.vy += Math.sin(angle) * force;
+                    }
+                    // 张开手会轻轻推开星星 (防止意外收集?) 或者不影响
+                    else if (currentGesture === 'OPEN' && dist < CONFIG.repulsionRadius) {
+                         const force = 2; // 斥力
+                         this.vx -= Math.cos(angle) * force;
+                         this.vy -= Math.sin(angle) * force;
+                    }
+
+                    // 收集判定
+                    if (dist < 40) {
+                        this.markedForDeletion = true;
+                        score += 10;
+                        scoreEl.innerText = score;
+                        createExplosion(this.x, this.y, '#ffd700', 5); // 特效
+                    }
+                }
+            }
+
+            draw() {
+                canvasCtx.shadowBlur = 10;
+                canvasCtx.shadowColor = this.color;
+                canvasCtx.fillStyle = this.color;
+                canvasCtx.beginPath();
+                // 画五角星或简单的圆
+                canvasCtx.arc(this.x, this.y, this.size, 0, Math.PI*2);
+                canvasCtx.fill();
+                canvasCtx.shadowBlur = 0;
+            }
+        }
+
+        // 红色病毒 (敌人)
+        class Virus {
+            constructor() {
+                // 从屏幕边缘生成
+                const edge = Math.floor(Math.random() * 4); // 0:top, 1:right, 2:bottom, 3:left
+                if (edge === 0) { this.x = Math.random() * width; this.y = -20; }
+                else if (edge === 1) { this.x = width + 20; this.y = Math.random() * height; }
+                else if (edge === 2) { this.x = Math.random() * width; this.y = height + 20; }
+                else { this.x = -20; this.y = Math.random() * height; }
+
+                this.vx = 0;
+                this.vy = 0;
+                this.speed = Math.random() * 1.5 + 1 + (score / 500); // 难度随分数增加
+                this.size = 12;
+                this.color = '#ff416c';
+                this.markedForDeletion = false;
+            }
+
+            update() {
+                // 追踪逻辑：总是慢慢飘向手的位置，如果没有手则飘向中心
+                let target = isHandPresent ? handPosition : {x: width/2, y: height/2};
+                let angle = Math.atan2(target.y - this.y, target.x - this.x);
+                
+                this.vx += Math.cos(angle) * 0.2;
+                this.vy += Math.sin(angle) * 0.2;
+
+                // 限制最大速度
+                const speedMag = Math.sqrt(this.vx*this.vx + this.vy*this.vy);
+                if (speedMag > this.speed) {
+                    this.vx = (this.vx / speedMag) * this.speed;
+                    this.vy = (this.vy / speedMag) * this.speed;
+                }
+
+                // 交互逻辑
+                if (isHandPresent) {
+                    const dist = getDistance(this, handPosition);
+                    
+                    // 斥力盾 (张开手)
+                    if (currentGesture === 'OPEN' && dist < CONFIG.repulsionRadius) {
+                        const repulseForce = 8; // 强力弹开
+                        this.vx -= Math.cos(angle) * repulseForce;
+                        this.vy -= Math.sin(angle) * repulseForce;
+                    }
+                    // 黑洞 (握拳) - 危险！会把病毒也吸过来！
+                    else if (currentGesture === 'FIST') {
+                         this.vx += Math.cos(angle) * 0.5;
+                         this.vy += Math.sin(angle) * 0.5;
+                    }
+
+                    // 碰撞伤害判定
+                    if (dist < 30) {
+                        takeDamage(20);
+                        this.markedForDeletion = true;
+                        createExplosion(this.x, this.y, '#ff0000', 10);
+                    }
+                }
+
+                this.x += this.vx;
+                this.y += this.vy;
+
+                // 只有被弹飞很远才销毁，否则一直存在
+                if (this.x < -100 || this.x > width + 100 || this.y < -100 || this.y > height + 100) {
+                    // 只有当速度背离中心时才销毁，防止刚生成就被销毁
+                    this.markedForDeletion = true;
+                }
+            }
+
+            draw() {
+                canvasCtx.fillStyle = this.color;
+                canvasCtx.beginPath();
+                // 画三角形
+                canvasCtx.moveTo(this.x, this.y - this.size);
+                canvasCtx.lineTo(this.x + this.size, this.y + this.size);
+                canvasCtx.lineTo(this.x - this.size, this.y + this.size);
+                canvasCtx.closePath();
+                canvasCtx.fill();
+            }
+        }
+
+        // 简单的爆炸特效粒子
+        let effects = [];
+        function createExplosion(x, y, color, count) {
+            for(let i=0; i<count; i++) {
+                effects.push({
+                    x: x, y: y,
+                    vx: (Math.random()-0.5)*10,
+                    vy: (Math.random()-0.5)*10,
+                    life: 1.0,
+                    color: color
+                });
+            }
+        }
+
+        // --- 游戏逻辑函数 ---
+
+        function initCanvas() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvasElement.width = width;
+            canvasElement.height = height;
+            
+            // 初始化背景粒子
+            particles = [];
+            for(let i=0; i<50; i++) particles.push(new Particle());
+        }
+
+        function startGame() {
+            if (!isCameraReady) {
+                alert("请等待摄像头加载完毕");
+                return;
+            }
+            score = 0;
+            health = 100;
+            stars = [];
+            viruses = [];
+            scoreEl.innerText = score;
+            healthEl.innerText = health;
+            gameState = 'PLAYING';
+            overlay.classList.add('hidden');
+        }
+
+        function gameOver() {
+            gameState = 'GAMEOVER';
+            titleEl.innerText = "游戏结束";
+            titleEl.style.fontSize = "3rem";
+            document.querySelector('.instructions').innerHTML = `最终得分: <span style="color:#ffd700; font-size:2rem;">${score}</span>`;
+            startBtn.innerText = "再试一次";
+            overlay.classList.remove('hidden');
+        }
+
+        function takeDamage(amount) {
+            health -= amount;
+            if (health < 0) health = 0;
+            healthEl.innerText = health;
+            
+            // 屏幕闪红
+            canvasElement.style.boxShadow = "inset 0 0 50px rgba(255,0,0,0.8)";
+            setTimeout(() => canvasElement.style.boxShadow = "none", 200);
+
+            if (health <= 0) {
+                gameOver();
+            }
+        }
+
+        // 辅助：距离计算
+        function getDistance(p1, p2) {
+            return Math.sqrt(Math.pow(p1.x - p2.x, 2) + Math.pow(p1.y - p2.y, 2));
+        }
+
+        // --- 主循环 ---
+        function animate() {
+            // 清空画布 (带拖尾)
+            canvasCtx.fillStyle = 'rgba(5, 5, 16, 0.3)';
+            canvasCtx.fillRect(0, 0, width, height);
+
+            // 1. 绘制背景
+            particles.forEach(p => { p.update(); p.draw(); });
+
+            // 2. 绘制手势光环
+            if (isHandPresent) {
+                // 绘制手势范围指示器
+                canvasCtx.lineWidth = 3;
+                if (currentGesture === 'OPEN') {
+                    // 斥力盾视觉
+                    canvasCtx.strokeStyle = `rgba(0, 255, 200, ${0.3 + Math.random()*0.2})`;
+                    canvasCtx.beginPath();
+                    canvasCtx.arc(handPosition.x, handPosition.y, CONFIG.repulsionRadius, 0, Math.PI*2);
+                    canvasCtx.stroke();
+                    // 核心
+                    canvasCtx.fillStyle = '#00ffcc';
+                } else if (currentGesture === 'FIST') {
+                    // 黑洞视觉
+                    canvasCtx.strokeStyle = `rgba(200, 0, 255, ${0.3 + Math.random()*0.2})`;
+                    // 吸入线效果
+                    for(let i=0; i<3; i++) {
+                        let angle = Math.random() * Math.PI * 2;
+                        let r = 50 + Math.random() * 100;
+                        canvasCtx.beginPath();
+                        canvasCtx.moveTo(handPosition.x + Math.cos(angle)*r, handPosition.y + Math.sin(angle)*r);
+                        canvasCtx.lineTo(handPosition.x, handPosition.y);
+                        canvasCtx.stroke();
+                    }
+                    // 核心
+                    canvasCtx.fillStyle = '#aa00ff';
+                } else {
+                    // 普通
+                    canvasCtx.fillStyle = 'white';
+                }
+                canvasCtx.beginPath();
+                canvasCtx.arc(handPosition.x, handPosition.y, 10, 0, Math.PI*2);
+                canvasCtx.fill();
+            } else if (gameState === 'PLAYING') {
+                // 手势丢失时的视觉提示 - 修正镜像反转问题
+                canvasCtx.save();
+                canvasCtx.scale(-1, 1); // 再次反转以抵消 CSS 的镜像效果
+                canvasCtx.fillStyle = 'rgba(255, 0, 0, 0.5)';
+                canvasCtx.font = '20px Arial';
+                canvasCtx.textAlign = 'center';
+                // 由于 scale(-1, 1)，x 坐标需要取反
+                canvasCtx.fillText("⚠️ 信号丢失 - 请将手移入摄像头", -width/2, height/2 + 50);
+                canvasCtx.restore();
+            }
+
+            // 3. 游戏状态逻辑
+            if (gameState === 'PLAYING') {
+                frameCount++;
+
+                // 生成逻辑
+                if (frameCount % CONFIG.starSpawnRate === 0) stars.push(new Star());
+                // 病毒生成随分数加快，最快每 30 帧一个
+                let currentVirusRate = Math.max(30, CONFIG.virusSpawnRate - Math.floor(score/50));
+                if (frameCount % currentVirusRate === 0) viruses.push(new Virus());
+
+                // 更新实体
+                stars.forEach(s => { s.update(); s.draw(); });
+                viruses.forEach(v => { v.update(); v.draw(); });
+
+                // 清理实体
+                stars = stars.filter(s => !s.markedForDeletion);
+                viruses = viruses.filter(v => !v.markedForDeletion);
+
+                // 特效
+                effects.forEach((e, index) => {
+                    e.x += e.vx;
+                    e.y += e.vy;
+                    e.life -= 0.05;
+                    canvasCtx.fillStyle = e.color;
+                    canvasCtx.globalAlpha = Math.max(0, e.life);
+                    canvasCtx.beginPath();
+                    canvasCtx.arc(e.x, e.y, 3, 0, Math.PI*2);
+                    canvasCtx.fill();
+                    canvasCtx.globalAlpha = 1;
+                    if(e.life <= 0) effects.splice(index, 1);
+                });
+            }
+
+            requestAnimationFrame(animate);
+        }
+
+        // --- MediaPipe 手势识别逻辑 (复用并简化) ---
+        let isCameraReady = false;
+        const videoElement = document.getElementsByClassName('input_video')[0];
+
+        function onResults(results) {
+            loadingText.style.display = 'none';
+            if (!isCameraReady) {
+                isCameraReady = true;
+                loadingText.innerText = "";
+            }
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                isHandPresent = true;
+                statusEl.innerText = "信号良好";
+                statusEl.className = "status-message";
+                
+                const landmarks = results.multiHandLandmarks[0];
+                
+                // 坐标映射
+                const x = landmarks[9].x * width;
+                const y = landmarks[9].y * height;
+                handPosition.x += (x - handPosition.x) * 0.3; // 平滑移动
+                handPosition.y += (y - handPosition.y) * 0.3;
+
+                // 手势判定
+                const wrist = landmarks[0];
+                const palmSize = getDistance({x:wrist.x*width, y:wrist.y*height}, {x:landmarks[9].x*width, y:landmarks[9].y*height});
+                
+                let folded = 0;
+                [8, 12, 16, 20].forEach(i => {
+                    if (getDistance({x:landmarks[i].x*width, y:landmarks[i].y*height}, {x:wrist.x*width, y:wrist.y*height}) < palmSize * 1.3) folded++;
+                });
+
+                if (folded >= 4) currentGesture = 'FIST';
+                else if (folded <= 1) currentGesture = 'OPEN';
+                else currentGesture = 'NONE';
+            } else {
+                isHandPresent = false;
+                statusEl.innerText = "⚠️ 丢失手部信号";
+                statusEl.className = "status-message status-lost";
+            }
+        }
+
+        // MediaPipe 初始化 - 等待 CDN 加载完成
+        async function initMediaPipe() {
+            try {
+                // 等待 CDN 加载完成
+                if (window.smartCDNLoader && !window.smartCDNLoader.loadedScripts.has('hands')) {
+                    await window.smartCDNLoader.preload();
+                }
+
+                // 检测 MediaPipe 是否可用
+                if (typeof Hands === 'undefined' || typeof Camera === 'undefined') {
+                    throw new Error('MediaPipe 库未正确加载');
+                }
+
+                // 配置 CDN 源用于模型文件加载
+                const cdnBaseUrl = await getOptimalCDNBaseUrl();
+                
+                const hands = new Hands({
+                    locateFile: (file) => {
+                        // 使用最优 CDN 加载模型文件
+                        return `${cdnBaseUrl}/hands/${file}`;
+                    }
+                });
+                
+                hands.setOptions({ 
+                    maxNumHands: 1, 
+                    modelComplexity: 1, 
+                    minDetectionConfidence: 0.5, 
+                    minTrackingConfidence: 0.5 
+                });
+                hands.onResults(onResults);
+
+                const camera = new Camera(videoElement, {
+                    onFrame: async () => { 
+                        try {
+                            await hands.send({image: videoElement}); 
+                        } catch (error) {
+                            console.warn('MediaPipe processing error:', error);
+                        }
+                    },
+                    width: 1280, height: 720
+                });
+                
+                await camera.start();
+                console.log('MediaPipe initialized successfully');
+                
+            } catch (error) {
+                console.error('MediaPipe initialization failed:', error);
+                handleMediaPipeError(error);
+            }
+        }
+
+        // 获取最优 CDN 基础 URL
+        async function getOptimalCDNBaseUrl() {
+            const cdnUrls = [
+                'https://cdn.jsdelivr.net/npm/@mediapipe',
+                'https://cdn.bootcdn.net/ajax/libs/@mediapipe',
+                'https://cdn.staticfile.org/@mediapipe'
+            ];
+
+            for (const url of cdnUrls) {
+                try {
+                    const testUrl = `${url}/hands/package.json`;
+                    const controller = new AbortController();
+                    const timeoutId = setTimeout(() => controller.abort(), 2000);
+                    
+                    const response = await fetch(testUrl, { 
+                        method: 'HEAD',
+                        signal: controller.signal 
+                    });
+                    clearTimeout(timeoutId);
+                    
+                    if (response.ok) {
+                        return url;
+                    }
+                } catch (error) {
+                    console.log(`CDN ${url} not accessible, trying next...`);
+                }
+            }
+            
+            // 如果都不可用，返回第一个作为默认
+            return cdnUrls[0];
+        }
+
+        // 处理 MediaPipe 错误
+        function handleMediaPipeError(error) {
+            const loadingEl = document.getElementById('loading');
+            const startBtn = document.getElementById('start-btn');
+            
+            if (loadingEl) {
+                loadingEl.innerHTML = `
+                    <div style="color: #ff416c; text-align: center;">
+                        <p>❌ MediaPipe 加载失败</p>
+                        <p style="font-size: 0.9rem; color: #aaa;">
+                            ${error.message}<br>
+                            请检查网络连接或稍后重试
+                        </p>
+                    </div>
+                `;
+            }
+            
+            if (startBtn) {
+                startBtn.disabled = true;
+                startBtn.innerText = '无法启动游戏';
+                startBtn.style.background = 'linear-gradient(45deg, #666, #888)';
+                startBtn.style.cursor = 'not-allowed';
+            }
+            
+            // 提供手动重试选项
+            setTimeout(() => {
+                if (loadingEl) {
+                    loadingEl.innerHTML += `
+                        <button onclick="retryMediaPipeLoad()" style="
+                            margin-top: 10px;
+                            padding: 8px 16px;
+                            background: linear-gradient(45deg, #FF512F, #DD2476);
+                            border: none;
+                            color: white;
+                            border-radius: 20px;
+                            cursor: pointer;
+                            font-size: 0.9rem;
+                        ">重试加载</button>
+                    `;
+                }
+            }, 2000);
+        }
+
+        // 重试加载 MediaPipe
+        window.retryMediaPipeLoad = async function() {
+            const loadingEl = document.getElementById('loading');
+            if (loadingEl) {
+                loadingEl.innerHTML = '<div style="color: #00ffcc;">正在重试加载 MediaPipe...</div>';
+            }
+            
+            try {
+                // 清除之前的加载状态
+                if (window.smartCDNLoader) {
+                    window.smartCDNLoader.loadedScripts.clear();
+                    window.smartCDNLoader.loadPromises = {};
+                }
+                
+                await initMediaPipe();
+            } catch (error) {
+                handleMediaPipeError(error);
+            }
+        };
+
+        // 初始化 MediaPipe
+        initMediaPipe();
+
+        // 启动
+        window.addEventListener('resize', initCanvas);
+        initCanvas();
+        animate();
+
+    </script>
+</body>
+</html>
